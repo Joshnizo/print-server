@@ -1,0 +1,21 @@
+{
+  "name": "local-print-server",
+  "version": "1.0.0",
+  "description": "Servidor local Windows para imprimir PDF desde la web (localhost)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "dist": "node scripts/prepare-dist.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "pdf-to-printer": "^5.6.1"
+  },
+  "devDependencies": {
+    "archiver": "^7.0.1"
+  }
+}

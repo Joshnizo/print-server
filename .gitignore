@@ -1,0 +1,10 @@
+node_modules/
+dist/
+print-server.zip
+
+# Entorno local / ruido
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
