@@ -37,6 +37,7 @@ const path = require("path");
 const os = require("os");
 // child_process: ejecutar PowerShell como fallback para listar impresoras
 const { execFile } = require("child_process");
+const { centerPdfPagesOnLetter } = require("./center-pdf-on-letter");
 
 // -----------------------------------------------------------------------------
 // CONFIGURACIÓN DEL SERVIDOR
@@ -191,6 +192,56 @@ app.get("/printers", async (req, res) => {
   }
 });
 
+const VALID_PRINT_ORIENTATIONS = ["portrait", "landscape"];
+const VALID_PRINT_SCALES = ["noscale", "shrink", "fit"];
+
+/**
+ * Aplica orientation/scale del body a las opciones de pdf-to-printer.
+ */
+function applyPrintJobOptionsFromBody(options, body) {
+  const orientation =
+    body?.orientation && typeof body.orientation === "string"
+      ? body.orientation.trim().toLowerCase()
+      : null;
+  if (orientation) {
+    if (VALID_PRINT_ORIENTATIONS.includes(orientation)) {
+      options.orientation = orientation;
+    } else {
+      log(
+        "[POST /print] ADVERTENCIA: orientation inválida (use portrait o landscape):",
+        body.orientation,
+      );
+    }
+  }
+
+  const scale =
+    body?.scale && typeof body.scale === "string"
+      ? body.scale.trim().toLowerCase()
+      : null;
+  if (scale) {
+    if (VALID_PRINT_SCALES.includes(scale)) {
+      options.scale = scale;
+    } else {
+      log(
+        "[POST /print] ADVERTENCIA: scale inválido (use noscale, shrink o fit):",
+        body.scale,
+      );
+    }
+  }
+
+  const paperSize =
+    body?.paperSize && typeof body.paperSize === "string"
+      ? body.paperSize.trim()
+      : null;
+  if (paperSize) {
+    options.paperSize = paperSize;
+  }
+
+  if (body?.monochrome === true || body?.monochrome === "true") {
+    options.monochrome = true;
+  }
+}
+
 // -----------------------------------------------------------------------------
 // RUTA: POST /print — Recibir un PDF en base64 e imprimirlo
 // -----------------------------------------------------------------------------
@@ -204,6 +255,18 @@ app.post("/print", async (req, res) => {
 
   log("[POST /print] Petición recibida. body keys:", Object.keys(req.body || {}));
   log("[POST /print] printer:", printer ?? "(no enviado, se usará impresora por defecto)");
+  log(
+    "[POST /print] orientation:",
+    req.body?.orientation ?? "(no enviado)",
+    "scale:",
+    req.body?.scale ?? "(no enviado)",
+    "paperSize:",
+    req.body?.paperSize ?? "(no enviado)",
+    "monochrome:",
+    req.body?.monochrome ?? "(no enviado)",
+    "centerOnLetter:",
+    req.body?.centerOnLetter ?? "(no enviado)",
+  );
 
   // Validar: tiene que venir el campo "pdf" y ser un string (el base64).
   if (!pdfBase64 || typeof pdfBase64 !== "string") {
@@ -235,6 +298,15 @@ app.post("/print", async (req, res) => {
       log("[POST /print] ADVERTENCIA: el contenido no parece un PDF válido (no empieza con %PDF)");
     }
 
+    let printBuf = buf;
+    const centerOnLetter =
+      req.body?.centerOnLetter === true || req.body?.centerOnLetter === "true";
+    if (centerOnLetter) {
+      log("[POST /print] Centrando cada página del PDF en hoja Carta...");
+      printBuf = await centerPdfPagesOnLetter(buf);
+      log("[POST /print] PDF recompuesto, tamaño (bytes):", printBuf.length);
+    }
+
     // Guardar el PDF en un archivo temporal. La impresora de Windows necesita
     // un archivo en disco, no acepta los bytes directamente. Usamos la carpeta
     // temporal del sistema (ej. C:\Users\...\AppData\Local\Temp) y un nombre
@@ -242,7 +314,7 @@ app.post("/print", async (req, res) => {
     // peticiones a la vez.
     const tmpDir = os.tmpdir();
     tmpPath = path.join(tmpDir, `print-${Date.now()}-${Math.random().toString(36).slice(2)}.pdf`);
-    fs.writeFileSync(tmpPath, buf, { flag: "w" });
+    fs.writeFileSync(tmpPath, printBuf, { flag: "w" });
     log("[POST /print] PDF guardado en temporal:", tmpPath);
 
     // Opciones para la impresora: silent: true para no mostrar ventanas de error
@@ -254,6 +326,19 @@ app.post("/print", async (req, res) => {
       log("[POST /print] Enviando a impresora:", options.printer);
     } else {
       log("[POST /print] Enviando a impresora por defecto del sistema");
+    }
+    applyPrintJobOptionsFromBody(options, req.body);
+    if (options.orientation) {
+      log("[POST /print] Orientación:", options.orientation);
+    }
+    if (options.scale) {
+      log("[POST /print] Escala:", options.scale);
+    }
+    if (options.paperSize) {
+      log("[POST /print] Tamaño papel:", options.paperSize);
+    }
+    if (options.monochrome) {
+      log("[POST /print] Monocromo: sí");
     }
 
     // Enviar el archivo a la impresora. La librería pdf-to-printer usa
